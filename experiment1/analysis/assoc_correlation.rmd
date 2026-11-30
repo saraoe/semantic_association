@@ -6,6 +6,7 @@ library(readxl)
 library(stringr)
 library(ggplot2)
 library(reshape2)
+library(lmerTest)
 
 setwd("experiment1")
 
@@ -37,18 +38,26 @@ assoc_df <- read.csv(file.path("data", "Delogu", "dbc_data.csv")) |>
 lp_df <- read.csv(file.path("results", "delogu_log_probability.csv")) |>
     select(-X)
 
+features <- read_excel(file.path("..", "models", "model_features.xlsx"))
+
 delogu_df <- read.csv(file.path("results", "delogu_semantic_association.csv")) |>
     left_join(assoc_df) |>
     left_join(lp_df) |>
     filter(!model %in% exclude_models) |>
-    mutate("cond" = factor(Condition,
-        levels = c("control", "script-related", "script-unrelated")
-    )) |>
     mutate(
-        full_implementation = paste(implementation, remove_organization(model), sep = ", ")
+        "cond" = factor(
+            Condition,
+            levels = c("control", "script-related", "script-unrelated")
+        ),
+        "model" = remove_organization(model)
+    ) |>
+    left_join(features) |>
+    mutate(
+        full_implementation = paste(implementation, model, sep = ", ")
     )
 ```
 
+### Correlation matrix
 ```{r}
 cor_matrix <- delogu_df |>
     select(semantic_association, Assoc, Plaus, lp_benjamin_gerpt2, full_implementation) |>
@@ -104,6 +113,32 @@ melted |>
 
 ggsave(file.path("figs", "delogu_correlations.png"), width = 7, height = 5)
 ```
+
+### Regress features
+```{r}
+model_data <- delogu_df |>
+    mutate(
+        "log_embedding_size" = log(embedding_size),
+        "implementation" = factor(implementation, levels = c("WE", "CWE", "SE")),
+        "architecture" = factor(architecture, levels = c("skip-gram", "encoder", "decoder")),
+        "s_assoc" = scale(Assoc)
+    ) |>
+    group_by(full_implementation) |>
+    mutate("s_sem" = scale(semantic_association)) |>
+    ungroup()
+
+model <- lmer(
+    (s_assoc ~ s_sem * (
+        implementation + language #+ log_embedding_size
+    ) +
+        (1 | ItemNum) +
+        (1 | model)),
+    data = model_data
+)
+
+summary(model)
+```
+
 
 ## Aurnhammer et al. (2021)
 ```{r}
